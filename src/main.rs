@@ -128,7 +128,7 @@ impl State {
         matches!(self.current_state(), PluginState::Idle)
     }
 
-    fn to_idle(&mut self) {
+    fn reset_to_idle(&mut self) {
         self.plugin_state = Some(PluginState::Idle);
     }
 
@@ -297,7 +297,7 @@ impl ZellijPlugin for State {
                                 eprintln!(
                                     "[new-tab-right] No focused tab after new_tab(). Aborting."
                                 );
-                                self.to_idle();
+                                self.reset_to_idle();
                                 return false;
                             }
                         };
@@ -313,7 +313,7 @@ impl ZellijPlugin for State {
                                 "[new-tab-right] ERROR: new tab position ({}) < target position ({}). Aborting.",
                                 new_tab_position, target_position
                             );
-                            self.to_idle();
+                            self.reset_to_idle();
                             return false;
                         }
 
@@ -330,7 +330,7 @@ impl ZellijPlugin for State {
                             eprintln!("[new-tab-right] All moves dispatched. Done.");
                         }
 
-                        self.to_idle();
+                        self.reset_to_idle();
                         false
                     }
 
@@ -346,7 +346,7 @@ impl ZellijPlugin for State {
                     eprintln!(
                         "[new-tab-right] Timed out waiting for TabUpdate after new_tab(). Aborting."
                     );
-                    self.to_idle();
+                    self.reset_to_idle();
                 }
                 false
             }
