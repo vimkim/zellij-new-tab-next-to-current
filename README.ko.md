@@ -118,7 +118,7 @@ new-tab-right() {
 
 `wasm32-wasip1` 테스트 바이너리는 WASI 런타임 없이 실행할 수 없어서 `just test`는 호스트 타깃에서 돌립니다. 플러그인 본체에는 자동 테스트가 없습니다. 변경을 확인하려면 `just bi`를 실행하고 Zellij를 다시 시작한 뒤, 가운데 탭에서 Alt+n을 누르세요. 플러그인은 단계마다 `[new-tab-right]` 접두사를 붙여 Zellij 로그에 기록합니다. Linux에서는 `/tmp/zellij-*/zellij-log/zellij.log` 같은 경로에 있습니다.
 
-`just readme-diagrams`를 돌리려면 Node.js와 archify 스킬이 있어야 합니다. 스킬이 `~/.claude/skills/archify`에 없으면 `ARCHIFY`를 지정하세요. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에는 0.43 버전 시절의 설계 메모가 남아 있습니다.
+`just readme-diagrams`를 돌리려면 Node.js와 archify 스킬이 있어야 합니다. 스킬이 `~/.claude/skills/archify`에 없으면 `ARCHIFY`를 지정하세요. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에는 상태 머신, 조건 검사, 플러그인 사본 사이의 lock 동작이 코드 위치와 함께 정리되어 있습니다.
 
 ## 라이선스
 

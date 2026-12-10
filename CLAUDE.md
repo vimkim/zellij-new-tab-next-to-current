@@ -1,53 +1,27 @@
 # CLAUDE.md — Project Instructions for Claude Code
 
-## Project Overview
+Zellij WASM plugin (Rust, `zellij-tile = "0.44"`) that opens a new tab directly to the right of the focused tab instead of at the end of the tab bar.
 
-Zellij WASM plugin (Rust) that creates new tabs next to the current tab instead of at the end of the tab bar.
+Before you change plugin behavior, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It covers the state machine, the guards, and the cross-instance markers, with code citations. [docs/patch-0.44.md](docs/patch-0.44.md) records the migration from the 0.43 `run_command` design.
 
-## Build & Install
+## Design in one paragraph
 
-```bash
-just init    # first time: installs wasm target + builds + installs
-just bi      # subsequent: build + install
-```
+`pipe()` in `src/main.rs` accepts a pipe message named `new-tab-right`. It checks its guards, records `target_position = focused + 1`, calls `new_tab()`, and enters `WaitingForNewTab`. The next `TabUpdate` with a larger tab count gives the new tab's position. `move_tab_left_n()` then dispatches `Action::MoveTab { direction: Left }` through `run_action()` N times in one loop, and the state returns to `Idle`. There are two states (`Idle`, `WaitingForNewTab`). The plugin has no subprocess and no `RunCommandResult` handling.
 
-Target: `wasm32-wasip1`. Output: binary crate (not cdylib — Zellij expects `_start`).
+## Build and verify
 
-## Architecture
+Run `just` to see the recipes. Default cargo target is `wasm32-wasip1` (`.cargo/config.toml`); `just setup` adds it.
 
-Single-file plugin (`src/main.rs`) with a 3-state machine:
+- Before you commit, run `just check`, `just lint`, `just test`, and `just fmt-check`. All must pass with zero clippy warnings.
+- `just test` runs only the `src/lib.rs` unit tests, on the host target. A wasm test binary needs a WASI runtime.
+- `just install`, `just bi`, and `just init` overwrite `~/.config/zellij/plugins/zellij-new-tab-next-to-current.wasm`, which is the user's live plugin. To test the install recipe, redirect it: `just --set install_dir <scratch-dir> install`.
+- Plugin behavior has no automated test. A live check needs a Zellij session: install, restart Zellij, focus a middle tab, press Alt+n, then `grep "new-tab-right" /tmp/zellij-*/zellij-log/zellij.log`.
 
-```
-Idle → (pipe trigger) → WaitingForNewTab → (TabUpdate) → MovingTab → (RunCommandResult × N) → Idle
-```
+## Gotchas
 
-Key constraint: Zellij's plugin API has no `move_tab()` function. The plugin works around this by calling `run_command(&["zellij", "action", "move-tab", "left"])` — shelling out to the Zellij CLI from inside the WASM plugin.
-
-## API Limitations (zellij-tile 0.43)
-
-These DO NOT exist — do not attempt to use them:
-- `PaneInfo.cwd` — no CWD field on pane info
-- `move_tab()` / `MoveTabByTabId` — not in plugin API
-- `new_tab()` returning a tab ID — returns `()`
-
-What works:
-- `new_tab(name, cwd)` — creates tab at end
-- `run_command(cmd, context)` — shells out, result via `RunCommandResult` event
-- `hide_self()` — hides plugin pane (background mode)
-- `set_timeout(seconds)` — fires `Timer` event for timeout handling
-- `TabUpdate` event — provides `Vec<TabInfo>` with `position` and `active` fields
-
-## Testing
-
-No automated tests — must test manually in a live Zellij session:
-1. `just bi` to build + install
-2. Restart Zellij
-3. Create tabs, focus a middle one, press Alt+n
-4. Check Zellij logs: `grep "new-tab-right" /tmp/zellij-*/zellij-log/zellij.log`
-
-## Common Pitfalls
-
-- **CLI args**: `zellij action move-tab left` (NOT `--direction left`)
-- **Crate type**: Must be a binary (`src/main.rs`), not a library (`src/lib.rs` with cdylib). `register_plugin!` generates `main()`.
-- **Plugin pane**: Call `hide_self()` in `load()` to prevent visible pane. Use `load_plugins` in KDL config to pre-load at startup.
-- **File naming**: Cargo produces `zellij-new-tab-next-to-current.wasm` (hyphens), not underscores.
+- **Crate layout**: `src/main.rs` is the plugin binary; `register_plugin!` generates `main()`, and Zellij needs the `_start` export. Do not switch it to a `cdylib`. `src/lib.rs` is a plain library for host-testable helpers (marker paths). Put pure logic there so `just test` can cover it.
+- **`hide_self()` timing**: the plugin calls `hide_self()` only after `PermissionStatus::Granted`. Calling it in `load()` hides the permission prompt from the user.
+- **Permissions**: `ReadApplicationState`, `ChangeApplicationState`, `RunActionsAsUser`. If you add a permission, update `load()`, the denied-permission log message, and both READMEs.
+- **Ghost instances**: after a client reattaches, Zellij can keep several plugin instances, and `MessagePlugin` reaches all of them. The heartbeat and lock files under `/data/zellij-new-tab-next-to-current/` make sure only one instance handles a trigger. Keep both markers best-effort: when a write fails, log it and continue.
+- **CWD**: KDL `MessagePlugin` cannot expand `$PWD`. CWD inheritance needs the `zellij pipe ... -- "$PWD"` shell function (`config/new-tab-right.kdl`). The payload is passed to `new_tab(None, Some(cwd))`.
+- **Docs in parity**: `README.md` and `README.ko.md` must stay in sync. The "How it works" SVGs are generated from `assets/readme/source/how-it-works.json` with `just readme-diagrams`. That JSON cites `src/main.rs` line numbers, so update it when you move the cited code.

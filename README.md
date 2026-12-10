@@ -118,7 +118,7 @@ The `zellij-tile` version in `Cargo.toml` must match your Zellij version. This p
 
 `just test` runs on the host target because a `wasm32-wasip1` test binary cannot run without a WASI runtime. The plugin itself has no automated tests. To check a change, run `just bi`, restart Zellij, focus a middle tab, and press Alt+n. The plugin logs each step with the prefix `[new-tab-right]` to the Zellij log, for example `/tmp/zellij-*/zellij-log/zellij.log` on Linux.
 
-`just readme-diagrams` needs Node.js and the archify skill. Set `ARCHIFY` if the skill is not in `~/.claude/skills/archify`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has older design notes from the 0.43 version.
+`just readme-diagrams` needs Node.js and the archify skill. Set `ARCHIFY` if the skill is not in `~/.claude/skills/archify`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the state machine, the guards, and the cross-instance lock, with links to the code.
 
 ## License
 

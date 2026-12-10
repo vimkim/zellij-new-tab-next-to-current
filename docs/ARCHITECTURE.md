@@ -1,140 +1,133 @@
-# Architecture & Code Analysis
+# Architecture
+
+This document describes the current design, which targets `zellij-tile = "0.44"`. For the earlier 0.43 design (sequential `zellij action move-tab left` subprocesses, three states) and why it changed, see [patch-0.44.md](patch-0.44.md).
+
+Line numbers below refer to `src/main.rs` and `src/lib.rs` at the time of writing. Treat them as anchors, and search for the named item if they drift.
 
 ## Overview
 
-A Zellij WASM plugin that intercepts a custom keybinding to create new tabs immediately to the right of the focused tab. The entire plugin is a single file (`src/main.rs`, ~340 lines).
-
-## State Machine
-
-The plugin operates as a 3-state finite state machine:
+The plugin runs in the background and opens a new tab directly to the right of the focused tab. Zellij's plugin API can only append a tab at the end, so the plugin appends it, waits for the `TabUpdate` that reports where it landed, and moves it left with `run_action()` until it reaches the target.
 
 ```
-                    pipe("new-tab-right")
-                ┌──────────────────────────┐
-                │                          ▼
-            ┌───────┐           ┌─────────────────────┐
-     ──────►│ Idle  │◄──────── │   WaitingForNewTab   │
-            └───────┘  timeout │  {target_position,   │
-                │      or err  │   tab_count_before}  │
-                │              └──────────┬────────────┘
-                │                         │ TabUpdate (tab count increased)
-                │              ┌──────────▼────────────┐
-                └────────────  │      MovingTab         │
-                   timeout,    │  {moves_remaining,     │
-                   err, or     │   move_seq, tab_count} │
-                   done        └────────────────────────┘
-                                     ▲           │
-                                     └───────────┘
-                                   RunCommandResult
-                                   (moves_remaining > 0)
+Before: [A, B, C, D]       B focused (position 1), target = 2
+new_tab():  [A, B, C, D, NEW]  NEW at position 4
+MoveTab Left x 2
+After:  [A, B, NEW, C, D]  NEW focused
 ```
 
-### States
+| File | Contents |
+|------|----------|
+| `src/main.rs` | The plugin: `State`, the `ZellijPlugin` impl, and the cross-instance marker I/O. |
+| `src/lib.rs` | Pure helpers with host-run unit tests: `MARKER_DIR`, `sanitize_session_name()`, `marker_path()`. |
+| `config/new-tab-right.kdl` | Example `load_plugins` block, `Alt n` keybinding, and the `$PWD` shell function. |
+| `docs/patch-0.44.md` | Migration notes from the 0.43 design. |
+| `assets/readme/source/how-it-works.json` | Source of the README "How it works" diagram. It cites `src/main.rs` lines. |
 
-| State | Fields | Entered When | Exits When |
-|-------|--------|-------------|------------|
-| `Idle` | (none) | Startup, completion, error, timeout | Pipe message received |
-| `WaitingForNewTab` | `target_position`, `tab_count_before` | After `new_tab()` called | TabUpdate shows increased tab count |
-| `MovingTab` | `moves_remaining`, `move_seq`, `tab_count` | Tab detected, moves needed | All moves done, error, or timeout |
+`src/main.rs` is a binary crate. `register_plugin!(State)` (`src/main.rs:120`) generates `main()`, which Zellij runs through the wasm `_start` export. `src/lib.rs` is compiled as a separate library crate, so `just test` can run its tests on the host target.
+
+## State machine
+
+```
+                 pipe("new-tab-right"), guards pass
+                 new_tab(), set_timeout(5.0)
+      ┌──────┐ ─────────────────────────────────────► ┌──────────────────────┐
+ ───► │ Idle │                                        │  WaitingForNewTab    │
+      └──────┘ ◄───────────────────────────────────── │  { target_position,  │
+                 TabUpdate with more tabs:            │    tab_count_before }│
+                   run_action(MoveTab Left) x N       └──────────────────────┘
+                 or no focused tab / new pos < target       │        ▲
+                 or Timer                                   └────────┘
+                                                      TabUpdate, tab count
+                                                      not larger: keep waiting
+```
+
+`PluginState` (`src/main.rs:101`) has two variants:
+
+| State | Fields | Entered when | Left when |
+|-------|--------|--------------|-----------|
+| `Idle` | none | `load()`, after moves are dispatched, after an abort | `pipe()` accepts a trigger |
+| `WaitingForNewTab` | `target_position`, `tab_count_before` | `pipe()` calls `new_tab()` | A `TabUpdate` shows more tabs, or the timer fires |
+
+`State.plugin_state` is an `Option<PluginState>`. The `TabUpdate` handler moves the state out with `.take()` (`src/main.rs:275`), so each match arm can set the next state without a borrow conflict. `reset_to_idle()` (`src/main.rs:131`) sets `Idle`.
 
 ### Transitions
 
-1. **Idle → WaitingForNewTab**: `pipe()` receives message with `name == "new-tab-right"`. Calls `new_tab(name, cwd)` and `set_timeout(5.0)`.
+1. **Idle to WaitingForNewTab** (`pipe()`, `src/main.rs:165`). All guards in [Guards](#guards) pass. The plugin reads the focused tab, sets `target_position = focused.position + 1` and `tab_count_before = tabs.len()`, enters `WaitingForNewTab`, calls `set_timeout(TIMEOUT_WAITING)` (5 s, `src/main.rs:229`), and calls `new_tab()` (`src/main.rs:232-243`). A non-empty pipe payload is used as the new tab's CWD.
+2. **WaitingForNewTab, keep waiting** (`src/main.rs:281-291`). A `TabUpdate` reports `tabs.len() <= tab_count_before`. The state is put back unchanged.
+3. **WaitingForNewTab to Idle, moves dispatched** (`src/main.rs:293-334`). The tab count grew. `new_tab()` focuses the new tab, so the active tab's position is the new tab's position. `moves_needed = new_tab_position - target_position`. If it is 0 (the focused tab was the last one), nothing moves. Otherwise `move_tab_left_n(moves_needed)` (`src/main.rs:135`) calls `run_action(Action::MoveTab { direction: Direction::Left }, BTreeMap::new())` `moves_needed` times in one loop.
+4. **WaitingForNewTab to Idle, abort**:
+   - No active tab after the update (`src/main.rs:294-303`).
+   - `new_tab_position < target_position`. This guards the `usize` subtraction (`src/main.rs:311-318`).
+   - `Event::Timer` arrives while waiting (`src/main.rs:344-352`).
 
-2. **WaitingForNewTab → MovingTab**: `TabUpdate` arrives with `tabs.len() > tab_count_before`. Calculates `moves_needed = new_position - target_position`. Issues first `run_command("zellij action move-tab left")`.
+The plugin does not wait for any result from `run_action()`. It relies on Zellij processing the queued `MoveTab` actions in order. It also does not confirm the final position with a later `TabUpdate`.
 
-3. **WaitingForNewTab → Idle** (zero moves): New tab already at correct position (e.g., appended when last tab was focused).
+## Guards
 
-4. **MovingTab → MovingTab** (loop): `RunCommandResult` arrives with exit code 0. Decrements `moves_remaining`, issues next move.
-
-5. **MovingTab → Idle** (done): `moves_remaining` reaches 0.
-
-6. **Any → Idle** (error/timeout): Non-zero exit code, timer fires, or tab count drops.
-
-## Key Design Decisions
-
-### Why `run_command` instead of a native API?
-
-Zellij's plugin API (`zellij-tile 0.43`) does not expose `move_tab()`. The `Action::MoveTab` exists in Zellij's core but is not wired into `PluginCommand`. The plugin works around this by shelling out: `run_command(&["zellij", "action", "move-tab", "left"])`.
-
-This is reliable because:
-- The `zellij` CLI binary is available on the host
-- Environment variables (`ZELLIJ`, `ZELLIJ_SESSION_NAME`) are inherited by `run_command` subprocesses
-- `RunCommandResult` provides exit code feedback for error handling
-
-### Why `hide_self()` in `load()`?
-
-When `MessagePlugin` triggers a plugin that isn't loaded, Zellij creates a visible pane for it. Calling `hide_self()` immediately suppresses this pane. Combined with `load_plugins` in the KDL config (pre-loads at startup) and `launch_new false` (reuses existing instance), the plugin runs entirely in the background.
-
-### Why `Option<PluginState>` with `.take()`?
-
-Rust's ownership rules prevent mutating `self` while pattern-matching on `self.plugin_state`. Using `Option::take()` moves the state out temporarily, allowing the match arms to transition freely without borrow conflicts.
-
-### Why sequential moves with `RunCommandResult` waits?
-
-Firing N `run_command` calls simultaneously could race — each `move-tab left` assumes the tab is at a specific position. Waiting for each `RunCommandResult` ensures the previous move completed before issuing the next. This adds latency (~50ms per move) but guarantees correctness.
-
-### CWD passing via pipe payload
-
-`PaneInfo` has no CWD field (as of zellij-tile 0.43). The KDL `MessagePlugin` directive doesn't support shell variable expansion. So CWD inheritance requires the user to invoke the plugin via a shell function that passes `$PWD` as the pipe payload:
-
-```bash
-zellij pipe --plugin 'file:...' --name 'new-tab-right' -- "$PWD"
-```
-
-The plugin checks `pipe_message.payload` — if present, passes it to `new_tab(None, Some(cwd))`.
-
-## Safety Guards
+`pipe()` checks these in order and returns early on the first failure. Every early return leaves the state unchanged.
 
 | Guard | Location | Purpose |
 |-------|----------|---------|
-| Pipe name filter | `pipe()` | Ignores messages not named `"new-tab-right"` |
-| Idle check | `pipe()` | Prevents double-trigger while operation in progress |
-| Permission check | `pipe()` | Blocks operation if permissions not yet granted |
-| Tab count check | `TabUpdate` in `WaitingForNewTab` | Waits for tab count to actually increase |
-| Underflow guard | `TabUpdate` in `WaitingForNewTab` | Prevents `usize` panic if `new_pos < target_pos` |
-| Tab count drop | `TabUpdate` in `MovingTab` | Aborts if a tab was closed during repositioning |
-| Exit code check | `RunCommandResult` | Aborts on non-zero exit from `zellij action` |
-| Context tag check | `RunCommandResult` | Ignores results from unrelated `run_command` calls |
-| Timeout (5s) | `Timer` in `WaitingForNewTab` | Recovers if `TabUpdate` never arrives |
-| Timeout (10s) | `Timer` in `MovingTab` | Recovers if moves stall |
+| Pipe name | `src/main.rs:167` | Ignore pipe messages not named `new-tab-right` (`PIPE_NAME`, `src/main.rs:8`). |
+| Idle check | `src/main.rs:172` | Ignore a second trigger while one is in progress. |
+| Permissions | `src/main.rs:177` | Ignore triggers until `PermissionStatus::Granted` has arrived. |
+| Ghost detection | `src/main.rs:185-194` | Bow out if this instance stopped receiving `TabUpdate`s (see below). |
+| Trigger lock | `src/main.rs:198-202` | Make sure only one live instance handles each trigger (see below). |
+| Focused tab | `src/main.rs:205-211` | Abort if no tab in the last `TabUpdate` is active. |
 
-## Event Subscriptions
+## Cross-instance coordination
 
-| Event | Permission | Usage |
-|-------|-----------|-------|
-| `TabUpdate` | `ReadApplicationState` | Detect new tab position, track tab list |
-| `RunCommandResult` | `RunCommands` | Confirm each move-tab completed |
-| `PermissionRequestResult` | (none) | Track whether permissions were granted |
-| `Timer` | (none) | Timeout recovery for stuck states |
+After a client reattaches, Zellij can keep several instances of the plugin loaded. `MessagePlugin` delivers the trigger to all of them, and without coordination each would open a tab. The instances coordinate through two files in the plugin's `/data` directory, which Zellij shares between all instances of the plugin (comment at `src/main.rs:11-25`).
 
-## File Structure
+- **Paths**: `marker_path()` (`src/lib.rs:22`) builds `/data/zellij-new-tab-next-to-current/<marker>-<session>`. `<marker>` is `heartbeat` or `lock`. `<session>` is `ZELLIJ_SESSION_NAME` passed through `sanitize_session_name()` (`src/lib.rs:5`), which replaces `/`, `\`, and control characters with `_`, so a session name cannot add path components. An empty name becomes `default`.
+- **Heartbeat**: every `TabUpdate` stores the current time in `last_tabupdate_ms` and writes it to the heartbeat file (`src/main.rs:268-273`). `load()` seeds `last_tabupdate_ms` with the load time, so a new instance is not treated as a ghost before its first `TabUpdate`. In `pipe()`, if the shared heartbeat is more than `GHOST_TOLERANCE_MS` (500 ms) newer than this instance's own timestamp, another instance is receiving events that this one is not. This instance is a ghost and returns.
+- **Lock**: `try_claim_trigger()` (`src/main.rs:90`) reads the lock stamp. If it is less than `LOCK_TTL_MS` (1000 ms) old, another instance already took this trigger, and this one returns. Otherwise it writes the current time and continues.
+- **Best effort**: `write_stamp()` (`src/main.rs:58`) creates the directory, writes the file, and only logs on failure. If `/data` is not writable, every instance may handle the trigger, and you get the old behavior of duplicate tabs instead of no tab at all.
 
+## Permissions and events
+
+`load()` (`src/main.rs:146-163`) requests the permissions and subscribes to the events below. It does not call `hide_self()`. The plugin pane hides itself when `PermissionStatus::Granted` arrives (`src/main.rs:250-266`), so the permission prompt stays visible until the user answers it. `load_plugins` in the KDL config loads the plugin at startup, and `launch_new false` on `MessagePlugin` reuses that instance.
+
+| Permission | Needed for |
+|------------|------------|
+| `ReadApplicationState` | `TabUpdate` events (tab positions and focus) |
+| `ChangeApplicationState` | `new_tab()` |
+| `RunActionsAsUser` | `run_action(Action::MoveTab { .. })` |
+
+| Event | Handler |
+|-------|---------|
+| `PermissionRequestResult` | Record the grant and hide the pane, or log the denial. |
+| `TabUpdate` | Store the tab list, advance the heartbeat, drive `WaitingForNewTab`. |
+| `Timer` | Abort `WaitingForNewTab` after 5 s. |
+
+## Working directory
+
+`PaneInfo` has no CWD field, and KDL `MessagePlugin` cannot expand `$PWD`. A keybinding trigger has no payload, so the tab opens in the session's default directory. To inherit the pane's directory, call the plugin from a shell function that sends `$PWD` as the payload:
+
+```bash
+zellij pipe --plugin 'file:~/.config/zellij/plugins/zellij-new-tab-next-to-current.wasm' \
+    --name 'new-tab-right' -- "$PWD"
 ```
-├── Cargo.toml              # zellij-tile 0.43 dependency, wasm32-wasip1 target
-├── .cargo/config.toml      # Default build target
-├── src/main.rs             # Entire plugin (~340 lines)
-├── config/new-tab-right.kdl # Example KDL configuration
-├── justfile                # Build/install recipes
-├── README.md               # User-facing documentation
-├── LICENSE                  # MIT
-├── CLAUDE.md               # Claude Code project instructions
-└── docs/
-    └── ARCHITECTURE.md     # This file
-```
 
-## Future Improvements
+`pipe()` passes a non-empty payload to `new_tab(None, Some(cwd))` (`src/main.rs:232-243`).
 
-- **Native `move_tab()` in plugin API**: If Zellij exposes `MoveTab` as a `PluginCommand`, replace `run_command` with the native call. The state machine simplifies (no `RunCommandResult` waits).
-- **`PaneInfo.cwd`**: If Zellij adds CWD to `PaneInfo`, the plugin can read CWD directly instead of requiring the shell function workaround.
-- **Batch moves**: If visual "tab sliding" bothers users, investigate whether Zellij could support a `move_tab_to_position(index)` action.
+## Known limitations
+
+- **Shared timer**: Zellij timers carry no ID. Each trigger calls `set_timeout(5.0)`, and that timer fires even after the trigger has finished. If a later trigger is still in `WaitingForNewTab` when an earlier trigger's timer fires, the later trigger aborts and leaves its new tab at the end. A `TabUpdate` usually arrives within milliseconds, so this window is small.
+- **Lock before focus check**: the trigger lock is claimed before the focused-tab check. If that check fails, the trigger is lost, and other instances also skip it for up to 1 s.
+- **No position confirmation**: the plugin assumes that N queued `MoveTab Left` actions put the tab at the target. It does not check the result.
+
+## Possible improvements
+
+The vendored `zellij-tile 0.44.0` source has APIs that this plugin does not use yet. None of these has been tried in this plugin:
+
+- `new_tab()` returns `Option<usize>`, which the plugin currently ignores. With `Action::MoveTabByTabId`, this ID could identify the new tab without depending on focus.
+- `get_pane_cwd(pane_id)` could read the focused pane's CWD directly. The keybinding would then inherit the CWD without the shell-function workaround.
 
 ## Debugging
 
-All plugin logs use the `[new-tab-right]` prefix via `eprintln!`. View them in:
+Every log line starts with `[new-tab-right]` and goes through `eprintln!`, and each transition and guard failure is logged. On Linux:
 
 ```bash
 grep "new-tab-right" /tmp/zellij-*/zellij-log/zellij.log
 ```
-
-Each state transition is logged, making it straightforward to trace issues.
