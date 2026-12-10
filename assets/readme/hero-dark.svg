@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="title desc">
+  <title id="title">zellij-new-tab-next-to-current</title>
+  <desc id="desc">A Zellij plugin that opens a new tab right after the focused tab instead of at the end of the tab bar. Example: with tabs A, B, C, D and B focused, Alt+n gives A, B, NEW, C, D.</desc>
+  <rect x="1" y="1" width="1198" height="238" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <rect x="48" y="60" width="4" height="120" fill="#2dd4bf"/>
+  <text x="76" y="86" font-family="ui-monospace, SFMono-Regular, &quot;SF Mono&quot;, Menlo, monospace" font-size="18" fill="#8b949e" letter-spacing="1">ZELLIJ PLUGIN · RUST TO WASM</text>
+  <text x="74" y="140" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, sans-serif" font-size="40" font-weight="700" fill="#f0f6fc">zellij-new-tab-next-to-current</text>
+  <text x="76" y="178" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, sans-serif" font-size="21" fill="#c9d1d9">Open each new tab right after the one you are on.</text>
+  <rect x="760" y="32" width="408" height="176" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <g font-family="ui-monospace, SFMono-Regular, &quot;SF Mono&quot;, Menlo, monospace" font-size="18">
+    <text x="784" y="94" fill="#8b949e">before</text>
+    <text x="784" y="162" fill="#f0f6fc">Alt+n</text>
+    <rect x="880" y="70" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="900" y="94" text-anchor="middle" fill="#c9d1d9">A</text>
+    <rect x="928" y="70" width="40" height="36" rx="4" fill="#0d1117" stroke="#2dd4bf" stroke-width="1"/>
+    <text x="948" y="94" text-anchor="middle" fill="#f0f6fc" font-weight="700">B</text>
+    <rect x="976" y="70" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="996" y="94" text-anchor="middle" fill="#c9d1d9">C</text>
+    <rect x="1024" y="70" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="1044" y="94" text-anchor="middle" fill="#c9d1d9">D</text>
+    <rect x="880" y="138" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="900" y="162" text-anchor="middle" fill="#c9d1d9">A</text>
+    <rect x="928" y="138" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="948" y="162" text-anchor="middle" fill="#c9d1d9">B</text>
+    <rect x="976" y="138" width="64" height="36" rx="4" fill="#2dd4bf" stroke="#2dd4bf" stroke-width="1"/>
+    <text x="1008" y="162" text-anchor="middle" fill="#0d1117" font-weight="700">NEW</text>
+    <rect x="1048" y="138" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="1068" y="162" text-anchor="middle" fill="#c9d1d9">C</text>
+    <rect x="1096" y="138" width="40" height="36" rx="4" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+    <text x="1116" y="162" text-anchor="middle" fill="#c9d1d9">D</text>
+  </g>
+</svg>

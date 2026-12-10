@@ -2,3 +2,6 @@
 !.omc/plans/
 .claude
 target
+.archify/
+assets/readme/source/*.finalize*.json
+assets/readme/source/*.delivery.json

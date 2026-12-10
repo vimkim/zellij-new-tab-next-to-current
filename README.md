@@ -1,38 +1,54 @@
-# zellij-new-tab-next-to-current
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/hero-light.svg">
+    <img src="./assets/readme/hero-light.svg" width="100%" alt="zellij-new-tab-next-to-current: a Zellij plugin that opens a new tab right after the focused tab">
+  </picture>
+</p>
 
-> **⚠️ Zellij 0.44 required.** This plugin now uses `run_action()` for instant tab moves. If you were using a previous version, pull the latest changes and rebuild (`just bi`). See [docs/patch-0.44.md](docs/patch-0.44.md) for details.
+<p align="center"><strong>English</strong> · <a href="./README.ko.md">한국어</a></p>
 
-> **Actively maintained** — I use this plugin every day. If something doesn't work, please [open an issue](https://github.com/vimkim/zellij-new-tab-next-to-current/issues) and I'll respond quickly.
-
-A [Zellij](https://zellij.dev/) plugin that opens new tabs **next to the current tab** instead of at the end.
-
-## The Problem
-
-Zellij's default `NewTab` action always appends the new tab at the end of the tab bar. If you have tabs `[A, B, C, D]` and you're on tab B, the new tab appears after D — not next to B where you'd expect it.
-
-## The Solution
-
-This plugin creates a new tab immediately to the **right** of the currently focused tab.
+zellij-new-tab-next-to-current is a [Zellij](https://zellij.dev/) plugin that opens a new tab right after the focused tab. Zellij's own `NewTab` action always adds the tab at the end of the tab bar.
 
 ```
-Before: [A, B, C, D]  (B focused)
-         Press Alt+n
-After:  [A, B, NEW, C, D]  (NEW focused)
+Before: [A, B, C, D]       B focused
+Alt+n
+After:  [A, B, NEW, C, D]  NEW focused
 ```
 
-## Install
+> **Zellij 0.44 or later is required.** The plugin moves tabs with `run_action()`, which Zellij 0.44 added. If you built an older version of this plugin, pull the latest changes, run `just bi`, and grant the new permissions. [docs/patch-0.44.md](docs/patch-0.44.md) lists what changed.
 
-Requires [Rust](https://rustup.rs/) and [just](https://github.com/casey/just).
+I use this plugin every day and keep it maintained. If something does not work, please [open an issue](https://github.com/vimkim/zellij-new-tab-next-to-current/issues) and I will reply quickly.
 
-```bash
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/how-it-works-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/how-it-works-light.svg">
+    <img src="./assets/readme/how-it-works-light.svg" width="100%" alt="Workflow: Alt+n or zellij pipe sends new-tab-right to the plugin, the plugin checks its guards and calls new_tab, Zellij opens the tab at the end and sends TabUpdate, and the plugin moves the tab left N times with run_action">
+  </picture>
+</p>
+
+The plugin runs in the background and waits for a pipe message named `new-tab-right`. When one arrives, it records the target position, which is the focused tab's position plus one, and calls `new_tab()`. Zellij opens the tab at the end and sends a `TabUpdate` event. The plugin then dispatches `MoveTab Left` with `run_action()` until the new tab reaches the target. All moves run in one loop inside Zellij, with no subprocess.
+
+The plugin ignores a trigger while it is busy or before you grant permissions. After a client reattaches, Zellij can keep several copies of the plugin loaded, and each copy receives the message. The copies share a heartbeat file and a lock file in the plugin's `/data` directory, so only one copy opens the tab. If no new tab shows up within 5 seconds, the plugin goes back to idle.
+
+## Quickstart
+
+You need [Rust](https://rustup.rs/), [just](https://github.com/casey/just), and Zellij 0.44 or later.
+
+```sh
 git clone https://github.com/vimkim/zellij-new-tab-next-to-current.git
 cd zellij-new-tab-next-to-current
-just init   # installs wasm target + builds + copies to ~/.config/zellij/plugins/
+just init
 ```
 
-Or manually:
+`just init` adds the `wasm32-wasip1` target, builds the plugin, and copies `zellij-new-tab-next-to-current.wasm` to `~/.config/zellij/plugins/`. On Windows, it copies the file to `%APPDATA%\zellij\plugins\`. Run `just --choose` to pick any other recipe from a menu.
 
-```bash
+Without just:
+
+```sh
 rustup target add wasm32-wasip1
 cargo build --release
 mkdir -p ~/.config/zellij/plugins
@@ -42,7 +58,7 @@ install -m 644 target/wasm32-wasip1/release/zellij-new-tab-next-to-current.wasm 
 
 ## Configuration
 
-Add to your `~/.config/zellij/config.kdl`:
+Add this to `~/.config/zellij/config.kdl`. The same snippet is in [config/new-tab-right.kdl](config/new-tab-right.kdl).
 
 ```kdl
 // Pre-load the plugin at startup (runs in background, no visible pane)
@@ -62,15 +78,15 @@ keybinds {
 }
 ```
 
-Restart Zellij. On first launch, Zellij will ask you to grant plugin permissions — click **Grant**.
+Restart Zellij. On first launch, Zellij asks you to grant the plugin three permissions: `ReadApplicationState`, `ChangeApplicationState`, and `RunActionsAsUser`. Grant them. The plugin pane hides itself once you do.
 
-### CWD Inheritance
+### Working directory of the new tab
 
-The KDL keybinding creates the new tab with Zellij's session default working directory. If you want the new tab to **inherit the current pane's working directory**, you can use a shell function that pipes `$PWD` to the plugin.
+The keybinding opens the new tab in the session's default working directory, because KDL cannot expand `$PWD`. To open the new tab in the current pane's directory, send `$PWD` as the pipe payload from a shell function.
 
-> **Note:** I use **Nushell** daily and CWD inheritance worked out of the box. The Bash/Zsh example below was AI-generated and **not tested** — if it doesn't work, please [open an issue](https://github.com/vimkim/zellij-new-tab-next-to-current/issues).
+> **Note:** I use Nushell every day, and this works there. The Bash and Zsh function below was generated by AI and is not tested. If it does not work, please [open an issue](https://github.com/vimkim/zellij-new-tab-next-to-current/issues).
 
-#### Bash (`~/.bashrc`) / Zsh (`~/.zshrc`)
+Bash (`~/.bashrc`) or Zsh (`~/.zshrc`):
 
 ```bash
 new-tab-right() {
@@ -81,23 +97,28 @@ new-tab-right() {
 }
 ```
 
-Then type `new-tab-right` in your shell (or bind it to a terminal key).
+Type `new-tab-right` in your shell, or bind it to a key in your terminal.
 
-## How It Works
+### Version matching
 
-The plugin uses a 2-state state machine:
+The `zellij-tile` version in `Cargo.toml` must match your Zellij version. This plugin uses `zellij-tile = "0.44"`. If you run a newer Zellij, set `zellij-tile` to that version in `Cargo.toml` and rebuild. Zellij 0.43 and older do not have `run_action()`, so the current code does not build against them.
 
-1. **Idle** — waiting for trigger
-2. **WaitingForNewTab** — `new_tab()` called, waiting for `TabUpdate` event to detect the new tab's position
+## Development
 
-Once the new tab is detected, the plugin dispatches `Action::MoveTab { direction: Left }` via `run_action()` in a tight loop to reposition the tab instantly. This uses Zellij's in-process plugin API (no subprocess spawning).
+| Command | What it does |
+|---|---|
+| `just test` | Run the library unit tests on the host target |
+| `just lint` | Run clippy on all targets |
+| `just fmt` / `just fmt-check` | Format the code, or fail if it is not formatted |
+| `just check` | Type-check the plugin for `wasm32-wasip1` |
+| `just build` / `just build-debug` | Build the plugin in release or debug mode |
+| `just bi` | Build and install the release plugin |
+| `just info` | Show the installed plugin file |
+| `just readme-diagrams` | Regenerate the How it works SVGs from `assets/readme/source/how-it-works.json` |
 
-## Requirements
+`just test` runs on the host target because a `wasm32-wasip1` test binary cannot run without a WASI runtime. The plugin itself has no automated tests. To check a change, run `just bi`, restart Zellij, focus a middle tab, and press Alt+n. The plugin logs each step with the prefix `[new-tab-right]` to the Zellij log, for example `/tmp/zellij-*/zellij-log/zellij.log` on Linux.
 
-- **Zellij 0.44+**
-- Rust (stable) with `wasm32-wasip1` target
-
-> **Version matching:** The `zellij-tile` crate version must match your installed Zellij version. This plugin currently uses `zellij-tile = "0.44"`. If you're running an older Zellij (e.g., 0.43), edit `Cargo.toml` to pin `zellij-tile` to your version and rebuild.
+`just readme-diagrams` needs Node.js and the archify skill. Set `ARCHIFY` if the skill is not in `~/.claude/skills/archify`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has older design notes from the 0.43 version.
 
 ## License
 

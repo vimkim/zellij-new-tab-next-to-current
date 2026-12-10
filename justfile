@@ -1,3 +1,5 @@
+# zellij-new-tab-next-to-current task runner. Run `just` for the menu or `just --choose` to pick a recipe.
+
 set shell := ["bash", "-cu"]
 
 default_target := "wasm32-wasip1"
@@ -8,40 +10,63 @@ install_dir := if os() == "windows" {
     env("HOME") / ".config/zellij/plugins"
 }
 
-# Build the plugin in release mode
-build:
-    cargo build --release
+[private]
+default:
+    @just --list
 
-# Build in debug mode
-build-debug:
-    cargo build
+# Add the wasm32-wasip1 Rust target if it is missing
+setup:
+    rustup target add {{ default_target }}
 
-# Install the plugin to the zellij plugins directory
+# First-time setup: add the wasm target, build, and install the plugin
+init: setup install
+
+# Build the release plugin and copy it to the Zellij plugins directory
 install: build
     mkdir -p {{ install_dir }}
     cp target/{{ default_target }}/release/{{ plugin_name }}.wasm {{ install_dir }}/{{ plugin_name }}.wasm
-    @echo "Installed to {{ install_dir }}/{{ plugin_name }}.wasm"
-    @echo "Restart Zellij to load the updated plugin."
+    @echo "Installed to {{ install_dir }}/{{ plugin_name }}.wasm. Restart Zellij to load the updated plugin."
 
 # Build and install in one step
 bi: install
 
-# Clean build artifacts
-clean:
-    cargo clean
-
-# Check that the project compiles without building
-check:
-    cargo check
-
-# Show the installed plugin info
+# Show the installed plugin file
 info:
     @echo "Plugin: {{ plugin_name }}"
     @ls -lh {{ install_dir }}/{{ plugin_name }}.wasm 2>/dev/null || echo "Not installed yet. Run: just install"
 
-# Set up the wasm target if not already installed
-setup:
-    rustup target add {{ default_target }}
+# Type-check the plugin for wasm32-wasip1 without building
+check:
+    cargo check
 
-# Full setup: install target + build + install plugin
-init: setup install
+# Run the library unit tests on the host target (wasm test binaries cannot run here)
+test:
+    cargo test --lib --target "$(rustc -vV | sed -n 's/^host: //p')"
+
+# Run clippy on all targets
+lint:
+    cargo clippy --all-targets
+
+# Format the code
+fmt:
+    cargo fmt
+
+# Fail if the code is not formatted
+fmt-check:
+    cargo fmt --check
+
+# Build the plugin in release mode
+build:
+    cargo build --release
+
+# Build the plugin in debug mode
+build-debug:
+    cargo build
+
+# Regenerate the README diagram SVGs (set ARCHIFY to the archify skill directory)
+readme-diagrams:
+    utils/readme-diagrams.sh
+
+# Remove build output
+clean:
+    cargo clean

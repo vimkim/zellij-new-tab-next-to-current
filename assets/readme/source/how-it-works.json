@@ -1,0 +1,101 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How a new tab lands next to the current one",
+    "locale": "en",
+    "output": ".archify/how-it-works/how-it-works.html",
+    "quality_profile": "showcase",
+    "feedback_links": false,
+    "repository": {
+      "url": "https://github.com/vimkim/zellij-new-tab-next-to-current.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "f93dc91f8f69f3ddc7d123067722cb5715cb1ab3"
+    },
+    "legend": { "mode": "hidden" }
+  },
+  "lanes": [
+    { "id": "user", "label": "Trigger" },
+    { "id": "plugin", "label": "Plugin (wasm)" },
+    { "id": "zellij", "label": "Zellij" },
+    { "id": "abort", "label": "Abort", "variant": "exception" }
+  ],
+  "mainPath": ["trigger", "guards", "newtab", "append", "tabupdate", "wait", "moves", "move", "result"],
+  "nodes": [
+    {
+      "id": "trigger", "lane": "user", "col": 0, "type": "external",
+      "label": "Alt+n or zellij pipe", "sublabel": "pipe new-tab-right", "tag": "optional $PWD",
+      "sources": [
+        { "path": "config/new-tab-right.kdl", "line": 12, "end_line": 21, "label": "Alt n keybinding" },
+        { "path": "config/new-tab-right.kdl", "line": 23, "end_line": 32, "label": "shell function with $PWD" },
+        { "path": "src/main.rs", "line": 8, "end_line": 8, "label": "PIPE_NAME" }
+      ]
+    },
+    {
+      "id": "guards", "lane": "plugin", "col": 1, "type": "security",
+      "label": "pipe() guards", "sublabel": "idle, permissions, ghost, lock", "tag": "/data markers",
+      "sources": [
+        { "path": "src/main.rs", "line": 165, "end_line": 202, "label": "pipe() checks" },
+        { "path": "src/main.rs", "line": 88, "end_line": 101, "label": "try_claim_trigger()" },
+        { "path": "src/lib.rs", "line": 3, "end_line": 28, "label": "marker paths" }
+      ]
+    },
+    {
+      "id": "newtab", "lane": "plugin", "col": 2, "type": "backend",
+      "label": "new_tab(cwd)", "sublabel": "target = focused + 1", "tag": "5 s timer",
+      "sources": [ { "path": "src/main.rs", "line": 204, "end_line": 244, "label": "record target, set_timeout, new_tab" } ]
+    },
+    {
+      "id": "append", "lane": "zellij", "col": 2, "type": "cloud",
+      "label": "Tab opens at end", "sublabel": "and takes focus",
+      "sources": [ { "path": "src/main.rs", "line": 293, "end_line": 293, "label": "new_tab auto-focuses the new tab" } ]
+    },
+    {
+      "id": "tabupdate", "lane": "zellij", "col": 3, "type": "messagebus",
+      "label": "TabUpdate", "sublabel": "Vec<TabInfo>",
+      "sources": [ { "path": "src/main.rs", "line": 268, "end_line": 273, "label": "TabUpdate handler" } ]
+    },
+    {
+      "id": "wait", "lane": "plugin", "col": 3, "type": "backend",
+      "label": "WaitingForNewTab", "sublabel": "tab count grew?",
+      "sources": [ { "path": "src/main.rs", "line": 275, "end_line": 291, "label": "count check, keep waiting" } ]
+    },
+    {
+      "id": "moves", "lane": "plugin", "col": 4, "type": "backend",
+      "label": "N = new pos - target", "sublabel": "N = 0 skips moves",
+      "sources": [ { "path": "src/main.rs", "line": 303, "end_line": 334, "label": "moves_needed" } ]
+    },
+    {
+      "id": "move", "lane": "zellij", "col": 5, "type": "cloud",
+      "label": "MoveTab Left x N", "sublabel": "run_action, in-process",
+      "sources": [ { "path": "src/main.rs", "line": 135, "end_line": 142, "label": "move_tab_left_n()" } ]
+    },
+    {
+      "id": "result", "lane": "user", "col": 5, "type": "frontend",
+      "label": "[A, B, NEW, C]", "sublabel": "new tab focused"
+    },
+    {
+      "id": "ignored", "lane": "abort", "col": 1, "type": "security",
+      "label": "Ignore trigger", "sublabel": "returns, no tab opened",
+      "sources": [ { "path": "src/main.rs", "line": 171, "end_line": 202, "label": "early returns" } ]
+    },
+    {
+      "id": "timeout", "lane": "abort", "col": 3, "type": "security",
+      "label": "Back to Idle", "sublabel": "no new tab within 5 s",
+      "sources": [ { "path": "src/main.rs", "line": 344, "end_line": 352, "label": "Timer handler" } ]
+    }
+  ],
+  "edges": [
+    { "id": "e-pipe", "from": "trigger", "to": "guards", "label": "pipe" },
+    { "id": "e-claim", "from": "guards", "to": "newtab", "label": "claimed", "variant": "emphasis" },
+    { "id": "e-reject", "from": "guards", "to": "ignored", "label": "check fails", "variant": "security", "role": "error" },
+    { "id": "e-newtab", "from": "newtab", "to": "append", "label": "new_tab()" },
+    { "id": "e-event", "from": "append", "to": "tabupdate" },
+    { "id": "e-deliver", "from": "tabupdate", "to": "wait", "label": "event" },
+    { "id": "e-grew", "from": "wait", "to": "moves", "label": "yes", "variant": "emphasis" },
+    { "id": "e-timeout", "from": "wait", "to": "timeout", "label": "Timer", "variant": "security", "role": "error" },
+    { "id": "e-move", "from": "moves", "to": "move", "label": "run_action" },
+    { "id": "e-result", "from": "move", "to": "result" }
+  ]
+}
